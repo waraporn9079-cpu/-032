@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ระบบสั่งอาหาร - เชื่อมต่อฐานข้อมูลจริง</title>
+<link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;600&display=swap" rel="stylesheet">
+<style>
+    /* (ใช้ Style เดิมได้เลยครับ ใส่มาให้สั้นๆ เพื่อความกระชับ) */
+    :root { --primary: #ea580c; --bg: #fff7ed; }
+    body { font-family: 'Prompt', sans-serif; background: var(--bg); padding: 20px; display: flex; justify-content: center; }
+    .page { display: none; background: white; padding: 25px; border-radius: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); width: 100%; max-width: 500px; }
+    input, select, button { width: 100%; padding: 10px; margin: 5px 0; border-radius: 8px; border: 1px solid #ddd; box-sizing: border-box; }
+    button { background: var(--primary); color: white; border: none; cursor: pointer; font-weight: bold; }
+    button:hover { opacity: 0.9; }
+    .menu-img { width: 100%; height: 150px; object-fit: cover; border-radius: 10px; margin-bottom: 10px; }
+    .order-item { display: flex; justify-content: space-between; padding: 10px; background: #fefce8; border-bottom: 1px solid #ddd; }
+</style>
+</head>
+<body>
+
+<div id="loginPage" class="page" style="display: block;">
+    <h1>Login พนักงาน</h1>
+    <input id="loginUser" placeholder="Username">
+    <input id="loginPass" type="password" placeholder="Password">
+    <button onclick="login()">เข้าสู่ระบบ</button>
+</div>
+
+<div id="homePage" class="page">
+    <h2 id="welcomeText"></h2>
+    <button onclick="showPage('tablePage')">🛒 สั่งอาหาร</button>
+    <button onclick="loadSummary()" style="background:#64748b; margin-top:20px;">💰 ดูยอดขายวันนี้</button>
+    <button onclick="location.reload()" style="background:#ef4444;">ออกจากระบบ</button>
+</div>
+
+<div id="tablePage" class="page">
+    <h1>เลือกโต๊ะ</h1>
+    <div id="tableList" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;"></div>
+    <br><button onclick="showPage('homePage')" style="background:#94a3b8">ย้อนกลับ</button>
+</div>
+
+<div id="menuPage" class="page">
+    <h1>โต๊ะ <span id="selectedTableNo"></span></h1>
+    <img id="currentMenuImg" class="menu-img" src="">
+    
+    <label>เลือกเมนู:</label>
+    <select id="menuSelect" onchange="updateMenuImg()"></select>
+
+    <label>เส้น / ความพิเศษ:</label>
+    <select id="noodleSelect">
+        <option>เส้นเล็ก</option><option>เส้นใหญ่</option><option>หมี่ขาว</option><option>บะหมี่</option>
+    </select>
+    <select id="sizeSelect">
+        <option value="0">ธรรมดา</option><option value="10">พิเศษ (+10)</option>
+    </select>
+    
+    <label>ท็อปปิ้ง:</label>
+    <div id="toppingList"></div>
+
+    <button onclick="addOrder()" style="background:#22c55e; margin-top:15px;">+ เพิ่มรายการ</button>
+    <button onclick="showPage('paymentPage')" style="background:#3b82f6;">ชำระเงิน (<span id="cartCount">0</span>)</button>
+    <button onclick="showPage('tablePage')" style="background:#94a3b8">กลับ</button>
+</div>
+
+<div id="paymentPage" class="page">
+    <h1>รายการสั่งซื้อ</h1>
+    <div id="orderList"></div>
+    <h2 style="text-align:right">รวม: <span id="totalPrice">0</span> บาท</h2>
+    <button onclick="confirmOrder()">ยืนยันสั่งออเดอร์</button>
+    <button onclick="showPage('menuPage')" style="background:#94a3b8">สั่งเพิ่ม</button>
+</div>
+
+<script>
+const API_URL = 'http://localhost:3000';
+let dbData = { menus: [], toppings: [], drinks: [] };
+let cart = [];
+let currentUser = null; // เก็บข้อมูล user ที่ login (id, role)
+let currentTable = 0;
+
+window.onload = loadData;
+
+async function loadData() {
+    try {
+        const res = await fetch(`${API_URL}/data`);
+        dbData = await res.json();
+        renderTableButtons();
+    } catch(e) { console.log("Connect server failed"); }
+}
+
+function renderTableButtons() {
+    const list = document.getElementById('tableList');
+    for(let i=1; i<=10; i++) { // สมมติมี 10 โต๊ะ
+        list.innerHTML += `<button onclick="selectTable(${i})">โต๊ะ ${i}</button>`;
+    }
+}
+
+async function login() {
+    const u = document.getElementById('loginUser').value;
+    const p = document.getElementById('loginPass').value;
+    try {
+        const res = await fetch(`${API_URL}/login`, {
+            method:'POST', headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({username:u, password:p})
+        });
+        if(res.ok) {
+            currentUser = await res.json(); // ได้ object {id: 1, name: '...', role: '...'}
+            document.getElementById('welcomeText').innerText = `สวัสดี ${currentUser.name}`;
+            showPage('homePage');
+        } else alert("รหัสผิด");
+    } catch(e) { alert("Error Login"); }
+}
+
+function selectTable(n) {
+    currentTable = n;
+    document.getElementById('selectedTableNo').innerText = n;
+    renderMenuOptions();
+    showPage('menuPage');
+}
+
+function renderMenuOptions() {
+    const mSelect = document.getElementById('menuSelect');
+    mSelect.innerHTML = '';
+    // ** จุดสำคัญ: ใช้ตัวแปร menu_id, menu_name ตาม DB **
+    dbData.menus.forEach((m, i) => {
+        mSelect.innerHTML += `<option value="${i}">${m.menu_name} (${m.menu_price}฿)</option>`;
+    });
+    
+    const tList = document.getElementById('toppingList');
+    tList.innerHTML = '';
+    dbData.toppings.forEach((t, i) => {
+        tList.innerHTML += `<label style="display:inline-block; margin-right:10px;"><input type="checkbox" class="top-chk" value="${i}"> ${t.name}</label>`;
+    });
+    updateMenuImg();
+}
+
+function updateMenuImg() {
+    const idx = document.getElementById('menuSelect').value;
+    if(dbData.menus[idx]) {
+        // ** ใช้ menu_picture **
+        document.getElementById('currentMenuImg').src = dbData.menus[idx].menu_picture;
+    }
+}
+
+function addOrder() {
+    const mIdx = document.getElementById('menuSelect').value;
+    const menu = dbData.menus[mIdx]; // Object เมนูจาก DB
+    const sizePrice = parseInt(document.getElementById('sizeSelect').value);
+    const noodle = document.getElementById('noodleSelect').value;
+    
+    let price = menu.menu_price + sizePrice;
+    let detailName = `${menu.menu_name} (${noodle})`;
+    if(sizePrice > 0) detailName += " พิเศษ";
+
+    // Loop Topping
+    document.querySelectorAll('.top-chk:checked').forEach(c => {
+        const t = dbData.toppings[c.value];
+        price += t.price;
+        detailName += ` +${t.name}`;
+        c.checked = false; 
+    });
+
+    cart.push({ name: detailName, price: price });
+    document.getElementById('cartCount').innerText = cart.length;
+    alert("เพิ่มแล้ว");
+}
+
+function showPage(id) {
+    document.querySelectorAll('.page').forEach(p => p.style.display='none');
+    document.getElementById(id).style.display='block';
+    if(id === 'paymentPage') renderCart();
+}
+
+function renderCart() {
+    const list = document.getElementById('orderList');
+    list.innerHTML = '';
+    let total = 0;
+    cart.forEach(item => {
+        total += item.price;
+        list.innerHTML += `<div class="order-item"><span>${item.name}</span><span>${item.price}฿</span></div>`;
+    });
+    document.getElementById('totalPrice').innerText = total;
+}
+
+async function confirmOrder() {
+    if(cart.length === 0) return;
+    const total = parseInt(document.getElementById('totalPrice').innerText);
+
+    // ส่ง staff_id ไปด้วย เพื่อบันทึกลง orders.staff_id
+    const payload = {
+        staff_id: currentUser.id, 
+        table_no: currentTable,
+        total: total,
+        items: cart
+    };
+
+    const res = await fetch(`${API_URL}/order`, {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify(payload)
+    });
+
+    if(res.ok) {
+        alert("บันทึกออเดอร์เรียบร้อย!");
+        cart = [];
+        showPage('homePage');
+    } else {
+        alert("บันทึกไม่สำเร็จ");
+    }
+}
+
+async function loadSummary() {
+    const res = await fetch(`${API_URL}/sales`);
+    const data = await res.json();
+    alert(`ยอดขายวันนี้: ${data.grand_total || 0} บาท`);
+}
+</script>
+
+</body>
+</html>
